@@ -57,7 +57,7 @@ class AthleteDetailViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
 
             contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 24),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 32),
@@ -148,10 +148,10 @@ class AthleteDetailViewController: UIViewController {
         stack.spacing = 8
 
         let stats: [(String, String)] = [
-            ("Avg Approach Speed", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
-            ("Avg Air Time", formatOptional(athlete.averageAirTime, format: "%.2f s")),
+            ("Avg Approach Score", formatOptional(athlete.averageScore, format: "%.0f / 100")),
+            ("Avg Top Speed", formatOptional(athlete.averageTopSpeed, format: "%.1f m/s")),
+            ("Avg Speed Into Board", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
             ("Avg Stride Length", formatOptional(athlete.averageStrideLength, format: "%.2f m")),
-            ("Consistency", formatOptional(athlete.consistencyScore.map { $0 * 10 }, format: "%.1f / 10")),
             ("Total Jumps", "\(athlete.jumpCount)"),
         ]
 
@@ -257,8 +257,9 @@ class AthleteDetailViewController: UIViewController {
 
         // Stat rows
         let metrics: [(String, String)] = [
-            ("Approach Speed", String(format: "%.1f m/s", analysis.approachSpeed)),
-            ("Air Time", String(format: "%.2f s", analysis.airTime)),
+            ("Approach Score", formatOptional(athlete.score(for: analysis), format: "%.0f / 100")),
+            ("Top Speed", analysis.topSpeed > 0 ? String(format: "%.1f m/s", analysis.topSpeed) : "—"),
+            ("Speed Into Board", analysis.approachSpeed > 0 ? String(format: "%.1f m/s", analysis.approachSpeed) : "—"),
             ("Stride Length", analysis.strideLength > 0 ? String(format: "%.2f m", analysis.strideLength) : "—"),
         ]
 
@@ -331,8 +332,10 @@ class AthleteDetailViewController: UIViewController {
         let events: [JumpEvent] = [.longJump, .tripleJump, .both]
         let selectedEvent = events[eventSegment.selectedSegmentIndex]
 
-        let heightText = heightField.text ?? "0"
-        let height = Double(heightText) ?? 0
+        guard let height = HeightInput.parse(heightField.text) else {
+            showAlert(HeightInput.errorMessage)
+            return
+        }
 
         let updated = Athlete(
             id: athlete.id,

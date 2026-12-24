@@ -79,15 +79,26 @@ class ViewController: UIViewController {
     }
 
     private func handleRecordedVideo(at videoURL: URL, forAthleteID athleteID: UUID) {
-        guard let athlete = AthleteStore.shared.athletes.first(where: { $0.id == athleteID }) else { return }
-        analyzeVideo(at: videoURL, forAthleteID: athleteID, athleteHeight: athlete.height)
+        let marks = MarkRunwayViewController(videoURL: videoURL)
+        marks.onFinish = { [weak self] calibration in
+            guard let self else { return }
+            if let calibration {
+                self.analyzeVideo(at: videoURL, forAthleteID: athleteID, calibration: calibration)
+            } else {
+                self.showKeepVideoAlert(title: "Not Analyzed",
+                                        message: "Keep the video?",
+                                        videoURL: videoURL,
+                                        athleteID: athleteID)
+            }
+        }
+        present(marks, animated: true)
     }
 
     // MARK: - Video Analysis
 
-    private func analyzeVideo(at url: URL, forAthleteID athleteID: UUID, athleteHeight: Double) {
+    private func analyzeVideo(at url: URL, forAthleteID athleteID: UUID, calibration: RunwayCalibration) {
         let progressAlert = UIAlertController(
-            title: "Analyzing Jump",
+            title: "Analyzing Approach",
             message: "Processing video...\n\n",
             preferredStyle: .alert
         )
@@ -106,7 +117,7 @@ class ViewController: UIViewController {
 
         present(progressAlert, animated: true)
 
-        analyzer.analyze(videoURL: url, athleteHeight: athleteHeight, progress: { value in
+        analyzer.analyze(videoURL: url, calibration: calibration, progress: { value in
             DispatchQueue.main.async {
                 progressView.setProgress(value, animated: true)
             }
@@ -118,17 +129,25 @@ class ViewController: UIViewController {
                     case .success(let analysis):
                         AthleteStore.shared.addVideo(url, toAthleteID: athleteID)
                         AthleteStore.shared.addJumpAnalysis(analysis, toAthleteID: athleteID)
-                        let strideLengthText = analysis.strideLength > 0
+                        let boardText = analysis.approachSpeed > 0
+                            ? String(format: "%.1f m/s", analysis.approachSpeed)
+                            : "— (board not reached)"
+                        let strideText = analysis.strideLength > 0
                             ? String(format: "%.2f m", analysis.strideLength)
                             : "—"
+                        let scoreText = AthleteStore.shared.athletes
+                            .first { $0.id == athleteID }?
+                            .score(for: analysis)
+                            .map { String(format: "%.0f / 100", $0) } ?? "—"
                         let message = String(
-                            format: "Analysis complete for %@!\nApproach Speed: %.1f m/s\nAir Time: %.2f s\nStride Length: %@",
-                            athleteName, analysis.approachSpeed, analysis.airTime, strideLengthText
+                            format: "Analysis complete for %@!\nApproach Score: %@\nTop Speed: %.1f m/s\nSpeed Into Board: %@\nStride Length: %@",
+                            athleteName, scoreText, analysis.topSpeed, boardText, strideText
                         )
                         self?.showAlert(message)
 
                     case .failure(let error):
-                        self?.showAnalysisFailedAlert(
+                        self?.showKeepVideoAlert(
+                            title: "Analysis Failed",
                             message: "Analysis failed for \(athleteName): \(error.localizedDescription)",
                             videoURL: url,
                             athleteID: athleteID
@@ -144,8 +163,11 @@ class ViewController: UIViewController {
     /// Lets the coach watch the clip to see what went wrong (framing, lighting,
     /// feet out of shot) instead of silently losing the recording. Kept videos
     /// are attached to the athlete, so they're cleaned up if the athlete is deleted.
-    private func showAnalysisFailedAlert(message: String, videoURL: URL, athleteID: UUID) {
-        let alert = UIAlertController(title: "Analysis Failed", message: message, preferredStyle: .alert)
+    private func showKeepVideoAlert(title: String, message: String, videoURL: URL, athleteID: UUID) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Set Runway Marks", style: .default) { [weak self] _ in
+            self?.handleRecordedVideo(at: videoURL, forAthleteID: athleteID)
+        })
         alert.addAction(UIAlertAction(title: "Watch Video", style: .default) { [weak self] _ in
             AthleteStore.shared.addVideo(videoURL, toAthleteID: athleteID)
             self?.playVideo(at: videoURL)

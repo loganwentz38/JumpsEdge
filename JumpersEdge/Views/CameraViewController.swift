@@ -12,10 +12,13 @@ class CameraViewController: UIViewController {
     var onVideoRecorded: ((URL) -> Void)?
 
     private let session = AVCaptureSession()
+    /// Starting and stopping block, so they run here, in order, off the main thread.
+    private let sessionQueue = DispatchQueue(label: "JumpersEdge.camera.session")
     private var movieOutput = AVCaptureMovieFileOutput()
     private var previewLayer: AVCaptureVideoPreviewLayer!
     private var selectedFrameRate: Int = 60
     private var isCancelling = false
+    private var isOnScreen = false
     private var supports120fps = false
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previewRotationObservation: NSKeyValueObservation?
@@ -44,16 +47,26 @@ class CameraViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.startRunning()
-        }
+        isOnScreen = true
+        // On first appearance the session isn't configured yet; it starts
+        // once setup finishes.
+        if !session.inputs.isEmpty { startSession() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.stopRunning()
-        }
+        isOnScreen = false
+        stopSession()
+    }
+
+    private func startSession() {
+        let session = session
+        sessionQueue.async { session.startRunning() }
+    }
+
+    private func stopSession() {
+        let session = session
+        sessionQueue.async { session.stopRunning() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -72,8 +85,11 @@ class CameraViewController: UIViewController {
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
                 // Audio is best-effort; proceed regardless
                 DispatchQueue.main.async {
-                    self?.setupSession()
-                    self?.setupPreview()
+                    guard let self else { return }
+                    self.setupSession()
+                    self.setupPreview()
+                    // Skip if the coach already left the screen.
+                    if self.isOnScreen { self.startSession() }
                 }
             }
         }
@@ -117,29 +133,36 @@ class CameraViewController: UIViewController {
             session.addOutput(movieOutput)
         }
 
-        // Check 120fps availability for UI state
-        supports120fps = device.formats.contains { format in
-            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let supportsFPS = format.videoSupportedFrameRateRanges.contains {
-                $0.maxFrameRate >= 120
-            }
-            return dims.width >= 1920 && supportsFPS
-        }
+        supports120fps = bestFormat(for: device, fps: 120) != nil
+        updateFrameRateAvailability()
 
         configureFrameRate(device: device, fps: 60)
         session.commitConfiguration()
     }
 
-    private func configureFrameRate(device: AVCaptureDevice, fps: Int) {
-        let formats = device.formats.filter { format in
-            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let supportsFPS = format.videoSupportedFrameRateRanges.contains {
-                $0.maxFrameRate >= Double(fps)
-            }
-            return dims.width >= 1920 && supportsFPS
+    /// The 1080p format that reaches `fps` with the least headroom. Formats built
+    /// for higher rates trade away image quality, and larger ones slow analysis.
+    private func bestFormat(for device: AVCaptureDevice, fps: Int) -> AVCaptureDevice.Format? {
+        func maxRate(_ format: AVCaptureDevice.Format) -> Double {
+            format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
         }
+        return device.formats
+            .filter {
+                let dims = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+                return dims.width == 1920 && dims.height == 1080 && maxRate($0) >= Double(fps)
+            }
+            .min { maxRate($0) < maxRate($1) }
+    }
 
-        guard let best = formats.last else { return }
+    /// The camera is set up after the controls, so this runs again once its
+    /// capabilities are known.
+    private func updateFrameRateAvailability() {
+        fpsToggle.setEnabled(supports120fps, forSegmentAt: 1)
+        fpsUnavailableLabel.isHidden = supports120fps
+    }
+
+    private func configureFrameRate(device: AVCaptureDevice, fps: Int) {
+        guard let best = bestFormat(for: device, fps: fps) else { return }
 
         do {
             try device.lockForConfiguration()
@@ -222,7 +245,6 @@ class CameraViewController: UIViewController {
         fpsToggle.setTitleTextAttributes(normalAttr, for: .normal)
         fpsToggle.setTitleTextAttributes(selectedAttr, for: .selected)
         fpsToggle.addTarget(self, action: #selector(switchFrameRate(_:)), for: .valueChanged)
-        fpsToggle.setEnabled(supports120fps, forSegmentAt: 1)
         view.addSubview(fpsToggle)
 
         // 120fps unavailable label
@@ -230,8 +252,8 @@ class CameraViewController: UIViewController {
         fpsUnavailableLabel.text = "120fps not available on this device"
         fpsUnavailableLabel.font = .systemFont(ofSize: 12)
         fpsUnavailableLabel.textColor = UIColor.white.withAlphaComponent(0.7)
-        fpsUnavailableLabel.isHidden = supports120fps
         view.addSubview(fpsUnavailableLabel)
+        updateFrameRateAvailability()
 
         // Cancel button
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
@@ -298,8 +320,7 @@ class CameraViewController: UIViewController {
                 return
             }
 
-            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("JumpVideos", isDirectory: true)
+            let dir = VideoStorage.directory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
             let url = dir.appendingPathComponent("jump_\(UUID().uuidString).mov")
@@ -345,8 +366,7 @@ class CameraViewController: UIViewController {
             movieOutput.stopRecording()
             // Teardown happens in fileOutput(_:didFinishRecordingTo:)
         } else {
-            session.stopRunning()
-            dismiss(animated: true)
+            dismiss(animated: true)     // viewWillDisappear stops the session
         }
     }
 

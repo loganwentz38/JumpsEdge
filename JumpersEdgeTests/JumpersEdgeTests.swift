@@ -31,36 +31,36 @@ struct AthleteTests {
         let athlete = Athlete(firstName: "A", lastName: "B", event: .tripleJump, height: 1.75)
         #expect(athlete.jumpCount == 0)
         #expect(athlete.averageApproachSpeed == nil)
-        #expect(athlete.averageAirTime == nil)
+        #expect(athlete.averageTopSpeed == nil)
         #expect(athlete.averageStrideLength == nil)
-        #expect(athlete.consistencyScore == nil)
     }
 
     // MARK: - Aggregates with analyses
 
     @Test func averageApproachSpeed() {
         let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 2.1, airTime: 0.6, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 10.0, strideLength: 2.3, airTime: 0.8, videoURL: dummyURL)
+            JumpAnalysis(approachSpeed: 8.0, topSpeed: 10.0, strideLength: 2.1, videoURL: dummyURL),
+            JumpAnalysis(approachSpeed: 10.0, topSpeed: 10.0, strideLength: 2.3, videoURL: dummyURL)
         ]
         let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
         #expect(athlete.averageApproachSpeed == 9.0)
     }
 
-    @Test func averageAirTime() {
+    @Test func averagesSkipUnmeasuredSpeeds() {
         let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 2.0, airTime: 0.5, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 9.0, strideLength: 2.0, airTime: 0.7, videoURL: dummyURL)
+            JumpAnalysis(approachSpeed: 0.0, topSpeed: 9.0, strideLength: 2.0, videoURL: dummyURL),
+            JumpAnalysis(approachSpeed: 8.0, topSpeed: 0.0, strideLength: 2.0, videoURL: dummyURL)
         ]
         let athlete = Athlete(firstName: "A", lastName: "B", event: .both, height: 1.80, jumpAnalyses: analyses)
-        #expect(athlete.averageAirTime == 0.6)
+        #expect(athlete.averageApproachSpeed == 8.0)
+        #expect(athlete.averageTopSpeed == 9.0)
     }
 
     @Test func averageStrideLengthExcludesZeros() {
         let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 0.0, airTime: 0.5, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 9.0, strideLength: 2.4, airTime: 0.6, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 9.5, strideLength: 2.6, airTime: 0.7, videoURL: dummyURL)
+            JumpAnalysis(approachSpeed: 8.0, topSpeed: 10.0, strideLength: 0.0, videoURL: dummyURL),
+            JumpAnalysis(approachSpeed: 9.0, topSpeed: 10.0, strideLength: 2.4, videoURL: dummyURL),
+            JumpAnalysis(approachSpeed: 9.5, topSpeed: 10.0, strideLength: 2.6, videoURL: dummyURL)
         ]
         let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
         #expect(athlete.averageStrideLength == 2.5)
@@ -68,39 +68,10 @@ struct AthleteTests {
 
     @Test func averageStrideLengthNilWhenAllZero() {
         let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 0.0, airTime: 0.5, videoURL: dummyURL)
+            JumpAnalysis(approachSpeed: 8.0, topSpeed: 10.0, strideLength: 0.0, videoURL: dummyURL)
         ]
         let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
         #expect(athlete.averageStrideLength == nil)
-    }
-
-    // MARK: - Consistency score
-
-    @Test func consistencyScoreNilWithOneJump() {
-        let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 2.0, airTime: 0.6, videoURL: dummyURL)
-        ]
-        let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
-        #expect(athlete.consistencyScore == nil)
-    }
-
-    @Test func consistencyScorePerfectWhenIdentical() {
-        let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 2.0, airTime: 0.6, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 9.0, strideLength: 2.1, airTime: 0.6, videoURL: dummyURL)
-        ]
-        let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
-        #expect(athlete.consistencyScore == 1.0)
-    }
-
-    @Test func consistencyScoreBetweenZeroAndOne() {
-        let analyses = [
-            JumpAnalysis(approachSpeed: 8.0, strideLength: 2.0, airTime: 0.4, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 9.0, strideLength: 2.1, airTime: 0.8, videoURL: dummyURL)
-        ]
-        let athlete = Athlete(firstName: "A", lastName: "B", event: .longJump, height: 1.80, jumpAnalyses: analyses)
-        let score = athlete.consistencyScore!
-        #expect(score > 0.0 && score < 1.0)
     }
 }
 

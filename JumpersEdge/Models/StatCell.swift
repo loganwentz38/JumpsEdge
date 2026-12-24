@@ -14,9 +14,8 @@ class StatCell: UICollectionViewCell {
     // Display caps used to normalize each stat into a 0–1 progress bar.
     private enum StatCaps {
         static let maxSpeed: Double = 12.0       // m/s
-        static let maxAirTime: Double = 2.0      // s
         static let maxJumpCount: Double = 50.0
-        static let maxConsistency: Double = 10.0
+        static let maxScore: Double = 100.0
     }
 
     // Kept for storyboard outlet connections — hidden in awakeFromNib
@@ -118,10 +117,10 @@ class StatCell: UICollectionViewCell {
 
     private func setupStatRows() {
         let stats: [(String, UIColor)] = [
-            ("Avg Speed", AppColors.primaryContainer),
-            ("Avg Air",   AppColors.secondary),
+            ("Top Speed", AppColors.primaryContainer),
+            ("To Board",  AppColors.secondary),
+            ("Score",     AppColors.outline),
             ("Jumps",     AppColors.error),
-            ("Consist.",  AppColors.outline),
         ]
 
         var lastAnchor = divider.bottomAnchor
@@ -147,7 +146,7 @@ class StatCell: UICollectionViewCell {
         nameLabel.font = .systemFont(ofSize: 11, weight: .medium)
         nameLabel.textColor = AppColors.onSurfaceVariant
         nameLabel.setContentHuggingPriority(.required, for: .horizontal)
-        nameLabel.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        nameLabel.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
         let progress = UIProgressView(progressViewStyle: .bar)
         progress.tintColor = color
@@ -178,24 +177,17 @@ class StatCell: UICollectionViewCell {
         initialLabel.text = String(athlete.name.prefix(1)).uppercased()
         athleteNameLabel.text = athlete.name
 
-        let speedVal = athlete.averageApproachSpeed ?? 0
-        let airVal = athlete.averageAirTime ?? 0
-        let jumpCount = Double(athlete.jumpCount)
-        let consistency = (athlete.consistencyScore ?? 0) * 10
-
-        let values = [speedVal, airVal, jumpCount, consistency]
-        let maxValues: [Double] = [
-            StatCaps.maxSpeed,
-            StatCaps.maxAirTime,
-            StatCaps.maxJumpCount,
-            StatCaps.maxConsistency,
+        // nil means not measured, shown as a dash rather than a zero.
+        let stats: [(value: Double?, max: Double, format: String)] = [
+            (athlete.averageTopSpeed, StatCaps.maxSpeed, "%.1f"),
+            (athlete.averageApproachSpeed, StatCaps.maxSpeed, "%.1f"),
+            (athlete.averageScore, StatCaps.maxScore, "%.0f"),
+            (Double(athlete.jumpCount), StatCaps.maxJumpCount, "%.0f"),
         ]
-        let formatStrings = ["%.1f", "%.2f", "%.0f", "%.1f"]
 
-        for (i, value) in values.enumerated() {
-            guard i < progressBars.count else { break }
-            progressBars[i].progress = Float(min(value / maxValues[i], 1.0))
-            valueLabels[i].text = String(format: formatStrings[i], value)
+        for (i, stat) in stats.enumerated() where i < progressBars.count {
+            progressBars[i].progress = Float(min((stat.value ?? 0) / stat.max, 1.0))
+            valueLabels[i].text = stat.value.map { String(format: stat.format, $0) } ?? "—"
         }
     }
 }
