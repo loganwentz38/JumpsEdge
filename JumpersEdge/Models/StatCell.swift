@@ -14,9 +14,8 @@ class StatCell: UICollectionViewCell {
     // Display caps used to normalize each stat into a 0–1 progress bar.
     private enum StatCaps {
         static let maxSpeed: Double = 12.0       // m/s
-        static let maxAirTime: Double = 2.0      // s
         static let maxJumpCount: Double = 50.0
-        static let maxConsistency: Double = 10.0
+        static let maxStride: Double = 3.0       // m
     }
 
     // Kept for storyboard outlet connections — hidden in awakeFromNib
@@ -118,10 +117,10 @@ class StatCell: UICollectionViewCell {
 
     private func setupStatRows() {
         let stats: [(String, UIColor)] = [
-            ("Avg Speed", AppColors.primaryContainer),
-            ("Avg Air",   AppColors.secondary),
+            ("Top Speed", AppColors.primaryContainer),
+            ("To Board",  AppColors.secondary),
+            ("Stride",    AppColors.outline),
             ("Jumps",     AppColors.error),
-            ("Consist.",  AppColors.outline),
         ]
 
         var lastAnchor = divider.bottomAnchor
@@ -178,19 +177,19 @@ class StatCell: UICollectionViewCell {
         initialLabel.text = String(athlete.name.prefix(1)).uppercased()
         athleteNameLabel.text = athlete.name
 
-        let speedVal = athlete.averageApproachSpeed ?? 0
-        let airVal = athlete.averageAirTime ?? 0
-        let jumpCount = Double(athlete.jumpCount)
-        let consistency = (athlete.consistencyScore ?? 0) * 10
-
-        let values = [speedVal, airVal, jumpCount, consistency]
+        let values = [
+            athlete.averageTopSpeed ?? 0,
+            athlete.averageApproachSpeed ?? 0,
+            athlete.averageStrideLength ?? 0,
+            Double(athlete.jumpCount),
+        ]
         let maxValues: [Double] = [
             StatCaps.maxSpeed,
-            StatCaps.maxAirTime,
+            StatCaps.maxSpeed,
+            StatCaps.maxStride,
             StatCaps.maxJumpCount,
-            StatCaps.maxConsistency,
         ]
-        let formatStrings = ["%.1f", "%.2f", "%.0f", "%.1f"]
+        let formatStrings = ["%.1f", "%.1f", "%.2f", "%.0f"]
 
         for (i, value) in values.enumerated() {
             guard i < progressBars.count else { break }

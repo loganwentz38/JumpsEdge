@@ -148,10 +148,9 @@ class AthleteDetailViewController: UIViewController {
         stack.spacing = 8
 
         let stats: [(String, String)] = [
-            ("Avg Approach Speed", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
-            ("Avg Air Time", formatOptional(athlete.averageAirTime, format: "%.2f s")),
+            ("Avg Top Speed", formatOptional(athlete.averageTopSpeed, format: "%.1f m/s")),
+            ("Avg Speed Into Board", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
             ("Avg Stride Length", formatOptional(athlete.averageStrideLength, format: "%.2f m")),
-            ("Consistency", formatOptional(athlete.consistencyScore.map { $0 * 10 }, format: "%.1f / 10")),
             ("Total Jumps", "\(athlete.jumpCount)"),
         ]
 
@@ -257,8 +256,8 @@ class AthleteDetailViewController: UIViewController {
 
         // Stat rows
         let metrics: [(String, String)] = [
-            ("Approach Speed", String(format: "%.1f m/s", analysis.approachSpeed)),
-            ("Air Time", String(format: "%.2f s", analysis.airTime)),
+            ("Top Speed", analysis.topSpeed > 0 ? String(format: "%.1f m/s", analysis.topSpeed) : "—"),
+            ("Speed Into Board", analysis.approachSpeed > 0 ? String(format: "%.1f m/s", analysis.approachSpeed) : "—"),
             ("Stride Length", analysis.strideLength > 0 ? String(format: "%.2f m", analysis.strideLength) : "—"),
         ]
 

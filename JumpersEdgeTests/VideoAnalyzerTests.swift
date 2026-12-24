@@ -19,10 +19,13 @@ struct VideoAnalyzerTests {
         defer { try? FileManager.default.removeItem(at: videoURL) }
 
         let analyzer = VideoAnalyzer()
+        let calibration = try #require(RunwayCalibration(board: CGPoint(x: 600, y: 300),
+                                                         mark: CGPoint(x: 40, y: 300),
+                                                         meters: 10))
         let monitor = MainThreadStallMonitor()
         monitor.start()
         let result: Result<JumpAnalysis, Error> = await withCheckedContinuation { continuation in
-            analyzer.analyze(videoURL: videoURL, athleteHeight: 1.8, progress: { _ in }) { result in
+            analyzer.analyze(videoURL: videoURL, calibration: calibration, progress: { _ in }) { result in
                 continuation.resume(returning: result)
             }
         }

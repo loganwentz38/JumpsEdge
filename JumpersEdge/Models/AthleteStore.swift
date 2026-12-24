@@ -45,8 +45,8 @@ class AthleteStore {
                         JumpAnalysis(
                             id: ae.id ?? UUID(),
                             approachSpeed: ae.approachSpeed,
+                            topSpeed: ae.topSpeed,
                             strideLength: ae.strideLength,
-                            airTime: ae.airTime,
                             date: ae.date ?? Date(),
                             videoURL: URL(fileURLWithPath: ae.videoPath ?? "")
                         )
@@ -135,7 +135,7 @@ class AthleteStore {
         analysisEntity.id = analysis.id
         analysisEntity.approachSpeed = analysis.approachSpeed
         analysisEntity.strideLength = analysis.strideLength
-        analysisEntity.airTime = analysis.airTime
+        analysisEntity.topSpeed = analysis.topSpeed
         analysisEntity.date = analysis.date
         analysisEntity.videoPath = analysis.videoURL.path
         analysisEntity.athlete = athleteEntity
