@@ -178,6 +178,7 @@ nonisolated final class VideoAnalyzer {
             approachSpeed: approach.boardSpeed ?? 0,
             topSpeed: approach.topSpeed,
             strideLength: approach.strideLength,
+            strideVariation: approach.strideVariation,
             videoURL: videoURL
         )
 

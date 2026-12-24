@@ -135,9 +135,13 @@ class ViewController: UIViewController {
                         let strideText = analysis.strideLength > 0
                             ? String(format: "%.2f m", analysis.strideLength)
                             : "—"
+                        let scoreText = AthleteStore.shared.athletes
+                            .first { $0.id == athleteID }?
+                            .score(for: analysis)
+                            .map { String(format: "%.0f / 100", $0) } ?? "—"
                         let message = String(
-                            format: "Analysis complete for %@!\nTop Speed: %.1f m/s\nSpeed Into Board: %@\nStride Length: %@",
-                            athleteName, analysis.topSpeed, boardText, strideText
+                            format: "Analysis complete for %@!\nApproach Score: %@\nTop Speed: %.1f m/s\nSpeed Into Board: %@\nStride Length: %@",
+                            athleteName, scoreText, analysis.topSpeed, boardText, strideText
                         )
                         self?.showAlert(message)
 

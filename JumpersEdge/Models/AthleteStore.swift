@@ -36,7 +36,7 @@ class AthleteStore {
 
                 let event = JumpEvent(rawValue: entity.event ?? "Long Jump") ?? .longJump
                 let videoPaths = entity.videoURLsData ?? []
-                let videoURLs = videoPaths.map { URL(fileURLWithPath: $0) }
+                let videoURLs = videoPaths.compactMap { VideoStorage.url(forStored: $0) }
 
                 let analysisEntities = entity.jumpAnalyses?.allObjects as? [JumpAnalysisEntity] ?? []
                 let analyses = analysisEntities
@@ -47,8 +47,10 @@ class AthleteStore {
                             approachSpeed: ae.approachSpeed,
                             topSpeed: ae.topSpeed,
                             strideLength: ae.strideLength,
+                            strideVariation: ae.strideVariation >= 0 ? ae.strideVariation : nil,
                             date: ae.date ?? Date(),
-                            videoURL: URL(fileURLWithPath: ae.videoPath ?? "")
+                            videoURL: VideoStorage.url(forStored: ae.videoPath ?? "")
+                                ?? URL(fileURLWithPath: "/missing")
                         )
                     }
 
@@ -81,7 +83,7 @@ class AthleteStore {
         entity.lastName = athlete.lastName
         entity.event = athlete.event.rawValue
         entity.height = athlete.height
-        entity.videoURLsData = athlete.videoURLs.map { $0.path }
+        entity.videoURLsData = athlete.videoURLs.map { VideoStorage.storedName(for: $0) }
         entity.createdAt = Date()
         CoreDataStack.shared.saveContext()
     }
@@ -92,7 +94,7 @@ class AthleteStore {
         entity.lastName = athlete.lastName
         entity.event = athlete.event.rawValue
         entity.height = athlete.height
-        entity.videoURLsData = athlete.videoURLs.map { $0.path }
+        entity.videoURLsData = athlete.videoURLs.map { VideoStorage.storedName(for: $0) }
         CoreDataStack.shared.saveContext()
     }
 
@@ -101,14 +103,14 @@ class AthleteStore {
 
         let videoPaths = entity.videoURLsData ?? []
         let fileManager = FileManager.default
-        for path in videoPaths {
-            try? fileManager.removeItem(atPath: path)
+        for url in videoPaths.compactMap({ VideoStorage.url(forStored: $0) }) {
+            try? fileManager.removeItem(at: url)
         }
 
         let analyses = entity.jumpAnalyses?.allObjects as? [JumpAnalysisEntity] ?? []
         for analysis in analyses {
-            if let path = analysis.videoPath {
-                try? fileManager.removeItem(atPath: path)
+            if let url = VideoStorage.url(forStored: analysis.videoPath ?? "") {
+                try? fileManager.removeItem(at: url)
             }
         }
 
@@ -121,7 +123,7 @@ class AthleteStore {
     func addVideo(_ url: URL, toAthleteID athleteID: UUID) {
         guard let entity = entity(for: athleteID) else { return }
         var paths = entity.videoURLsData ?? []
-        paths.append(url.path)
+        paths.append(VideoStorage.storedName(for: url))
         entity.videoURLsData = paths
         CoreDataStack.shared.saveContext()
     }
@@ -135,9 +137,10 @@ class AthleteStore {
         analysisEntity.id = analysis.id
         analysisEntity.approachSpeed = analysis.approachSpeed
         analysisEntity.strideLength = analysis.strideLength
+        analysisEntity.strideVariation = analysis.strideVariation ?? -1
         analysisEntity.topSpeed = analysis.topSpeed
         analysisEntity.date = analysis.date
-        analysisEntity.videoPath = analysis.videoURL.path
+        analysisEntity.videoPath = VideoStorage.storedName(for: analysis.videoURL)
         analysisEntity.athlete = athleteEntity
 
         CoreDataStack.shared.saveContext()
@@ -150,8 +153,8 @@ class AthleteStore {
         do {
             let results = try context.fetch(request)
             if let entity = results.first {
-                if let path = entity.videoPath {
-                    try? FileManager.default.removeItem(atPath: path)
+                if let url = VideoStorage.url(forStored: entity.videoPath ?? "") {
+                    try? FileManager.default.removeItem(at: url)
                 }
                 context.delete(entity)
                 CoreDataStack.shared.saveContext()

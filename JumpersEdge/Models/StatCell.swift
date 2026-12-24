@@ -15,7 +15,7 @@ class StatCell: UICollectionViewCell {
     private enum StatCaps {
         static let maxSpeed: Double = 12.0       // m/s
         static let maxJumpCount: Double = 50.0
-        static let maxStride: Double = 3.0       // m
+        static let maxScore: Double = 100.0
     }
 
     // Kept for storyboard outlet connections — hidden in awakeFromNib
@@ -119,7 +119,7 @@ class StatCell: UICollectionViewCell {
         let stats: [(String, UIColor)] = [
             ("Top Speed", AppColors.primaryContainer),
             ("To Board",  AppColors.secondary),
-            ("Stride",    AppColors.outline),
+            ("Score",     AppColors.outline),
             ("Jumps",     AppColors.error),
         ]
 
@@ -177,24 +177,17 @@ class StatCell: UICollectionViewCell {
         initialLabel.text = String(athlete.name.prefix(1)).uppercased()
         athleteNameLabel.text = athlete.name
 
-        let values = [
-            athlete.averageTopSpeed ?? 0,
-            athlete.averageApproachSpeed ?? 0,
-            athlete.averageStrideLength ?? 0,
-            Double(athlete.jumpCount),
+        // nil means not measured, shown as a dash rather than a zero.
+        let stats: [(value: Double?, max: Double, format: String)] = [
+            (athlete.averageTopSpeed, StatCaps.maxSpeed, "%.1f"),
+            (athlete.averageApproachSpeed, StatCaps.maxSpeed, "%.1f"),
+            (athlete.averageScore, StatCaps.maxScore, "%.0f"),
+            (Double(athlete.jumpCount), StatCaps.maxJumpCount, "%.0f"),
         ]
-        let maxValues: [Double] = [
-            StatCaps.maxSpeed,
-            StatCaps.maxSpeed,
-            StatCaps.maxStride,
-            StatCaps.maxJumpCount,
-        ]
-        let formatStrings = ["%.1f", "%.1f", "%.2f", "%.0f"]
 
-        for (i, value) in values.enumerated() {
-            guard i < progressBars.count else { break }
-            progressBars[i].progress = Float(min(value / maxValues[i], 1.0))
-            valueLabels[i].text = String(format: formatStrings[i], value)
+        for (i, stat) in stats.enumerated() where i < progressBars.count {
+            progressBars[i].progress = Float(min((stat.value ?? 0) / stat.max, 1.0))
+            valueLabels[i].text = stat.value.map { String(format: stat.format, $0) } ?? "—"
         }
     }
 }

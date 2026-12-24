@@ -91,14 +91,34 @@ struct ApproachMetricsTests {
         }
     }
 
-    @Test func picksTheRunnerOverABystander() {
-        let frames = runner(speed: 9, seconds: 2).map { athlete in
-            [PoseSample(time: athlete.time, hips: CGPoint(x: 1000, y: 400), leftAnkle: nil, rightAnkle: nil),
-             athlete]
+    /// The bystander stands 0.3 m before the board, level with the runway, so
+    /// the athlete runs straight past them.
+    @Test(arguments: [true, false])
+    func picksTheRunnerOverABystander(bystanderFirst: Bool) {
+        let frames = runner(speed: 9, seconds: 2.5).enumerated().map { index, athlete in
+            let bystander = PoseSample(time: athlete.time,
+                                       hips: CGPoint(x: 1870 + (index % 2 == 0 ? 2 : -2), y: 703),
+                                       leftAnkle: nil, rightAnkle: nil)
+            return bystanderFirst ? [bystander, athlete] : [athlete, bystander]
         }
         let track = ApproachMetrics.athleteTrack(in: frames, calibration: calibration)
-        #expect(track.count == 120)
+        #expect(track.count == 150)
         #expect(track.allSatisfy { $0.hips.y == 700 })
+    }
+
+    @Test func walkingBackPastTheBoardFirstDoesNotHideTheRun() throws {
+        // Walks from 1 m past the board back to the 18 m start, then runs.
+        let walk = (0..<570).map { frame -> PoseSample in
+            let time = Double(frame) / 60
+            return PoseSample(time: time, hips: CGPoint(x: 2000 - 200 * time, y: 700),
+                              leftAnkle: nil, rightAnkle: nil)
+        }
+        let run = runner(speed: 9, seconds: 2.5).map {
+            PoseSample(time: $0.time + 9.5, hips: $0.hips, leftAnkle: nil, rightAnkle: nil)
+        }
+        let result = try ApproachMetrics.measure(walk + run, calibration: calibration)
+        #expect(abs(result.topSpeed - 9) < 0.1)
+        #expect(abs(try #require(result.boardSpeed) - 9) < 0.1)
     }
 
     @Test func measuresStrideFromPlantedFeet() throws {
@@ -119,10 +139,12 @@ struct ApproachMetricsTests {
         }
         let result = try ApproachMetrics.measure(samples, calibration: calibration)
         #expect(abs(result.strideLength - 2) < 0.1)
+        #expect(try #require(result.strideVariation) < 0.02)
     }
 
     @Test func strideIsZeroWithoutAnkles() throws {
         let result = try ApproachMetrics.measure(runner(speed: 9, seconds: 2.5), calibration: calibration)
         #expect(result.strideLength == 0)
+        #expect(result.strideVariation == nil)
     }
 }
