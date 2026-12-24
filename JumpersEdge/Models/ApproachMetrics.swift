@@ -107,9 +107,10 @@ nonisolated enum ApproachMetrics {
 
         // The approach ends at the board; flight and landing are ignored.
         let crossing = positions.firstIndex { $0 <= 0 }
-        let count = crossing.map { $0 + 1 } ?? positions.count
+        // The first sample past the board already belongs to the takeoff.
+        let count = crossing ?? positions.count
         positions = Array(positions.prefix(count))
-        let reachedBoard = positions.last.map { $0 <= 0.5 } ?? false
+        let reachedBoard = crossing != nil || (positions.last.map { $0 <= 0.5 } ?? false)
 
         // Speed toward the board around each sample.
         let speeds: [Double?] = positions.indices.map { i in
