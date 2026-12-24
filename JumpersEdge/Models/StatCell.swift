@@ -146,7 +146,7 @@ class StatCell: UICollectionViewCell {
         nameLabel.font = .systemFont(ofSize: 11, weight: .medium)
         nameLabel.textColor = AppColors.onSurfaceVariant
         nameLabel.setContentHuggingPriority(.required, for: .horizontal)
-        nameLabel.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        nameLabel.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
         let progress = UIProgressView(progressViewStyle: .bar)
         progress.tintColor = color
