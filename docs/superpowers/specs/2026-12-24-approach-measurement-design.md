@@ -8,11 +8,15 @@
 ## Approaches
 1. **Two runway marks on a recorded frame (chosen).** Coach taps the board and one earlier mark, enters the distance. Frame and Vision share coordinates, and marks are remembered while the iPad stays put.
 2. Marks tapped on the live preview. Saves a step per session but needs error-prone coordinate conversion.
-3. Scale from athlete height (today). No extra step, but inaccurate at runway distance.
+3. Scale from athlete height (previous method). No extra step, but inaccurate at runway distance.
 
 ## Decisions (mine, Logan delegated)
 - "Into the board" is the speed over the last 0.5 s before the hips reach the board. If they never reach it, it is left blank.
-- With several people in frame, the athlete is whoever travels furthest along the runway.
+- With several people in frame, the athlete is whoever makes the fastest believable run toward the board (3 to 13 m/s over at least 3 m).
+- If a clip holds several runs, one run is measured: the fastest. A run ends where the athlete stops moving toward the board.
+- The camera must be square to the runway. The two marks can't correct for an angle, so the marking screen tells the coach to film side-on.
+- A recording is linked to the athlete as soon as it finishes, so it can be analyzed later from the athlete's page.
+- Recordings that no athlete or analysis refers to are listed on an Unlinked Videos screen, to play, assign or delete. The app never deletes them by itself.
 - Air time and the air-time Consistency score are removed from the screens.
-- Approach score, 0 to 100: speed held into the board 40, top speed against the athlete's own best so far 30, stride consistency 30. Stride consistency is the spread around a trend over the last 8 strides, since strides lengthen while accelerating. No score unless all three were measured. Weights and ranges are starting points in `ApproachScore`.
+- Approaches are measured, not scored: a 0 to 100 approach score was tried and removed at the owner's request. Stride variation, the spread around a trend over the last 8 strides (strides lengthen while accelerating), is still measured and stored but not shown.
 - Core Data model V5 adds `topSpeed` and V6 adds `strideVariation`. `airTime` stays in the schema, unused.

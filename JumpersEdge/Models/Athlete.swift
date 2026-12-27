@@ -45,44 +45,34 @@ struct Athlete {
         return firstName + " " + lastName
     }
 
+    /// Recordings that haven't been analyzed, oldest first, without repeats.
+    var unanalyzedVideoURLs: [URL] {
+        var seen = Set(jumpAnalyses.map { VideoStorage.storedName(for: $0.videoURL) })
+        return videoURLs.filter { seen.insert(VideoStorage.storedName(for: $0)).inserted }
+    }
+
     // MARK: - Computed Aggregate Stats
 
     var jumpCount: Int {
         jumpAnalyses.count
     }
 
-    /// Speed into the board. 0.0 values mean the board was never reached.
+    /// Speed into the board, leaving out jumps where it isn't known.
     var averageApproachSpeed: Double? {
-        average(of: \.approachSpeed)
+        average(of: { $0.boardSpeed ?? 0 })
     }
 
     var averageTopSpeed: Double? {
-        average(of: \.topSpeed)
+        average(of: { $0.topSpeed })
     }
 
     var averageStrideLength: Double? {
         // Exclude 0.0 values — they represent undetectable strides, not actual zero-length strides
-        average(of: \.strideLength)
+        average(of: { $0.strideLength })
     }
 
-    /// Score out of 100 for one approach, against the athlete's best top speed
-    /// up to that date so later jumps don't change it.
-    func score(for analysis: JumpAnalysis) -> Double? {
-        let best = jumpAnalyses.filter { $0.date <= analysis.date }.map(\.topSpeed).max() ?? 0
-        return ApproachScore.score(topSpeed: analysis.topSpeed,
-                                   boardSpeed: analysis.approachSpeed,
-                                   strideVariation: analysis.strideVariation,
-                                   bestTopSpeed: max(best, analysis.topSpeed))
-    }
-
-    var averageScore: Double? {
-        let scores = jumpAnalyses.compactMap { score(for: $0) }
-        guard !scores.isEmpty else { return nil }
-        return scores.reduce(0, +) / Double(scores.count)
-    }
-
-    private func average(of value: KeyPath<JumpAnalysis, Double>) -> Double? {
-        let valid = jumpAnalyses.map { $0[keyPath: value] }.filter { $0 > 0 }
+    private func average(of value: (JumpAnalysis) -> Double) -> Double? {
+        let valid = jumpAnalyses.map(value).filter { $0 > 0 }
         guard !valid.isEmpty else { return nil }
         return valid.reduce(0, +) / Double(valid.count)
     }

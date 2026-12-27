@@ -15,7 +15,6 @@ class StatCell: UICollectionViewCell {
     private enum StatCaps {
         static let maxSpeed: Double = 12.0       // m/s
         static let maxJumpCount: Double = 50.0
-        static let maxScore: Double = 100.0
     }
 
     // Kept for storyboard outlet connections — hidden in awakeFromNib
@@ -119,7 +118,6 @@ class StatCell: UICollectionViewCell {
         let stats: [(String, UIColor)] = [
             ("Top Speed", AppColors.primaryContainer),
             ("To Board",  AppColors.secondary),
-            ("Score",     AppColors.outline),
             ("Jumps",     AppColors.error),
         ]
 
@@ -181,7 +179,6 @@ class StatCell: UICollectionViewCell {
         let stats: [(value: Double?, max: Double, format: String)] = [
             (athlete.averageTopSpeed, StatCaps.maxSpeed, "%.1f"),
             (athlete.averageApproachSpeed, StatCaps.maxSpeed, "%.1f"),
-            (athlete.averageScore, StatCaps.maxScore, "%.0f"),
             (Double(athlete.jumpCount), StatCaps.maxJumpCount, "%.0f"),
         ]
 

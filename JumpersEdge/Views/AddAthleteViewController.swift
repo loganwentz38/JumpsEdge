@@ -103,7 +103,7 @@ class AddAthleteViewController: UIViewController {
 
     @objc private func saveTapped() {
         guard let firstName = firstNameField.text, !firstName.trimmingCharacters(in: .whitespaces).isEmpty else {
-            showAlert("Please enter a first name.")
+            showMessage("Please enter a first name.")
             return
         }
 
@@ -113,7 +113,7 @@ class AddAthleteViewController: UIViewController {
         let selectedEvent = events[eventSegment.selectedSegmentIndex]
 
         guard let height = HeightInput.parse(heightField.text) else {
-            showAlert(HeightInput.errorMessage)
+            showMessage(HeightInput.errorMessage)
             return
         }
 
@@ -124,13 +124,7 @@ class AddAthleteViewController: UIViewController {
             height: height
         )
 
-        AthleteStore.shared.add(athlete)
+        guard reportingErrors({ try AthleteStore.shared.add(athlete) }) else { return }
         navigationController?.popViewController(animated: true)
-    }
-
-    private func showAlert(_ message: String) {
-        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
     }
 }

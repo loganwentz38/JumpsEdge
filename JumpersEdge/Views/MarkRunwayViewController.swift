@@ -22,12 +22,13 @@ final class MarkRunwayViewController: UIViewController {
     private static let savedKey = "runwayCalibration"
 
     private let videoURL: URL
-    private let imageView = UIImageView()
+    let imageView = UIImageView()
     private let instructionLabel = UILabel()
+    private let guidanceLabel = UILabel()
     private let distanceField = UITextField()
     private let analyzeButton = UIButton(type: .system)
-    private let markerLayer = CAShapeLayer()
-    private var points: [CGPoint] = []      // image pixels: board, then mark
+    let markerLayer = CAShapeLayer()
+    var points: [CGPoint] = []      // image pixels: board, then mark
 
     init(videoURL: URL) {
         self.videoURL = videoURL
@@ -48,6 +49,9 @@ final class MarkRunwayViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // Only the stack itself has its new size here. Lay out its contents too, or
+        // the marks are drawn for the image's position before a rotation.
+        imageView.superview?.layoutIfNeeded()
         drawMarks()
     }
 
@@ -58,6 +62,13 @@ final class MarkRunwayViewController: UIViewController {
         instructionLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         instructionLabel.textAlignment = .center
         instructionLabel.numberOfLines = 0
+
+        // Two marks can't correct for an angled camera (see RunwayCalibration).
+        guidanceLabel.text = "Film side-on: point the iPad straight across the runway. Even a slight angle makes speeds wrong."
+        guidanceLabel.textColor = AppColors.onSurfaceVariant
+        guidanceLabel.font = .systemFont(ofSize: 14)
+        guidanceLabel.textAlignment = .center
+        guidanceLabel.numberOfLines = 0
 
         imageView.contentMode = .scaleAspectFit
         imageView.isUserInteractionEnabled = true
@@ -84,7 +95,7 @@ final class MarkRunwayViewController: UIViewController {
         let buttons = UIStackView(arrangedSubviews: [cancelButton, clearButton, analyzeButton])
         buttons.distribution = .fillEqually
 
-        let stack = UIStackView(arrangedSubviews: [instructionLabel, distanceField, buttons, imageView])
+        let stack = UIStackView(arrangedSubviews: [instructionLabel, guidanceLabel, distanceField, buttons, imageView])
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false

@@ -5,19 +5,45 @@
 //  Turns tracked body positions into approach measurements. Foundation only,
 //  so it can be tested without a camera or Vision.
 //
+//  Method
+//  1. RunwayCalibration turns a pixel position into meters from the board.
+//  2. athleteTrack links the people found in each frame into tracks and picks
+//     the one with the fastest believable run toward the board.
+//  3. measure takes the fastest run in that track. Top speed, board speed and
+//     stride length all come from that one run.
+//
+//  Units are meters, seconds and m/s. Positions are the hips' distance still to
+//  run: they count down to 0 at the board and are negative past it. Times are
+//  media presentation times.
+//
+//  Assumptions and limits
+//  - The iPad doesn't move, and films square to the runway (see RunwayCalibration).
+//  - A faster runner heading the same way as the athlete would be picked instead.
+//  - The constants below are judgment calls checked with synthetic data. Accuracy
+//    has not been validated against timed runs.
+//
 
 import Foundation
 
 /// Two points on the runway a known distance apart, in pixels of the upright
 /// video frame.
+///
+/// The scale between them is treated as the same everywhere, which is only true
+/// when the camera is square to the runway. If it is turned, the end of the
+/// runway nearer the camera looks bigger, so speeds read too high there and too
+/// low at the far end. A few degrees is enough: geometrically, at 5 degrees a
+/// 9 m/s run can read more than 1 m/s off. Two marks can't detect or correct this,
+/// so the marking screen asks the coach to film side-on.
 nonisolated struct RunwayCalibration: Codable, Equatable, Sendable {
     let board: CGPoint
     let mark: CGPoint       // on the runway, before the board
     let meters: Double      // real distance from board to mark
 
     init?(board: CGPoint, mark: CGPoint, meters: Double) {
+        // Closer than this, a slightly misplaced tap changes the scale too much.
+        let minimumPixelsApart: CGFloat = 20
         guard meters > 0, meters.isFinite,
-              hypot(mark.x - board.x, mark.y - board.y) >= 20 else { return nil }
+              hypot(mark.x - board.x, mark.y - board.y) >= minimumPixelsApart else { return nil }
         self.board = board
         self.mark = mark
         self.meters = meters
@@ -34,7 +60,7 @@ nonisolated struct RunwayCalibration: Codable, Equatable, Sendable {
 
 /// One person in one frame, in pixels of the upright video frame.
 nonisolated struct PoseSample: Sendable {
-    let time: Double        // seconds
+    let time: Double        // seconds into the video (presentation time)
     let hips: CGPoint
     let leftAnkle: CGPoint?
     let rightAnkle: CGPoint?
@@ -42,7 +68,7 @@ nonisolated struct PoseSample: Sendable {
 
 nonisolated struct ApproachResult: Sendable {
     let topSpeed: Double        // m/s
-    let boardSpeed: Double?     // m/s; nil if the athlete never reached the board
+    let boardSpeed: Double?     // m/s over the last 0.5 s; nil if the athlete never reached the board
     let strideLength: Double    // meters; 0 if undeterminable
     /// How much the last strides stray from a smooth pattern, as a fraction of
     /// their length; nil with fewer than 4 strides.
@@ -64,12 +90,35 @@ nonisolated enum ApproachError: LocalizedError, Equatable {
 }
 
 nonisolated enum ApproachMetrics {
-    private static let minimumRunSpeed = 3.0    // m/s
-    private static let maximumSpeed = 13.0      // m/s, above the fastest sprinters
+    // Speeds, in m/s
+    private static let minimumRunSpeed = 3.0    // slower than this is walking or jogging up
+    private static let maximumSpeed = 13.0      // above the fastest sprinters
+    private static let stoppedSpeed = 0.5       // at or below this, not moving toward the board
 
-    /// Links each frame's people into tracks and returns the one that travels
-    /// furthest along the runway, so bystanders (even large ones near the
-    /// camera) aren't mistaken for the athlete.
+    /// A stop shorter than this (seconds) is treated as noise, not the end of a run.
+    private static let minimumStop = 0.2
+    /// A burst covering less than this (meters) is more likely a tracking slip than a run.
+    private static let minimumRunDistance = 3.0
+    /// A move this large (meters) between two frames is suspected of being a jump
+    /// to another person. Smaller ones can't reach `minimumRunSpeed` by themselves.
+    private static let suspiciousJump = 1.0
+
+    /// How long (seconds) someone can go undetected and still be the same track.
+    private static let maximumTrackGap = 0.5
+    /// How far (meters) a detected hip position may wander between frames on its own.
+    private static let positionSlack = 0.5
+
+    /// Speed at a sample is fitted over this many seconds either side of it, which
+    /// is about one stride, so the surge within each stride averages out.
+    private static let speedHalfWindow = 0.25
+    /// "Into the board" is the speed over this many seconds before reaching it.
+    private static let boardWindow = 0.5
+    /// A run ending within this many meters of the board counts as reaching it.
+    private static let boardTolerance = 0.5
+
+    /// Links each frame's people into tracks and returns the one with the fastest
+    /// believable run toward the board, so bystanders, people running the other
+    /// way and slower runners aren't mistaken for the athlete.
     static func athleteTrack(in frames: [[PoseSample]],
                              calibration: RunwayCalibration) -> [PoseSample] {
         var tracks: [[PoseSample]] = []
@@ -84,7 +133,8 @@ nonisolated enum ApproachMetrics {
                     let moved = abs(calibration.metersFromBoard(person.hips)
                                     - calibration.metersFromBoard(last.hips))
                     // How far a person could have moved since last seen.
-                    guard gap > 0, gap <= 0.5, moved <= 0.5 + maximumSpeed * gap else { continue }
+                    guard gap > 0, gap <= maximumTrackGap,
+                          moved <= positionSlack + maximumSpeed * gap else { continue }
                     let expected = predictedHips(of: track, at: person.time)
                     let distance = Double(hypot(person.hips.x - expected.x, person.hips.y - expected.y))
                     pairs.append((t, p, distance))
@@ -103,59 +153,125 @@ nonisolated enum ApproachMetrics {
             }
         }
 
+        let ranked = tracks.map { track in
+            (track: track, topSpeed: fastestRun(in: runs(in: track, calibration: calibration))?.topSpeed)
+        }
+        if let best = ranked.filter({ $0.topSpeed != nil })
+            .max(by: { ($0.topSpeed ?? 0) < ($1.topSpeed ?? 0) }) {
+            return best.track
+        }
+
+        // Nobody has a believable run. Return whoever moved most, so that measure
+        // can say whether the speed was impossible or there was no run at all.
         func travel(_ track: [PoseSample]) -> Double {
-            let positions = track.map { calibration.metersFromBoard($0.hips) }
-            return (positions.max() ?? 0) - (positions.min() ?? 0)
+            distanceCovered(track.map { calibration.metersFromBoard($0.hips) })
         }
         return tracks.max { travel($0) < travel($1) } ?? []
     }
 
+    /// Measures the fastest believable run in one person's track. Throws
+    /// `ApproachError` if there isn't one. `samples` must be in time order.
     static func measure(_ samples: [PoseSample],
                         calibration: RunwayCalibration) throws -> ApproachResult {
-        let allPositions = medianFiltered(samples.map { calibration.metersFromBoard($0.hips) })
-
-        // Look at each stretch spent on the runway side of the board and keep the
-        // fastest. This ignores flight and landing, and walking back past the
-        // board before or after the run.
-        var approach = 0..<0
-        var speeds: [Double?] = []
-        var fastest = -Double.infinity
-        var start = 0
-        for end in 0...allPositions.count where end == allPositions.count || allPositions[end] <= 0 {
-            let candidate = speedsTowardBoard(times: samples[start..<end].map(\.time),
-                                              positions: Array(allPositions[start..<end]))
-            if let top = candidate.compactMap({ $0 }).max(), top > fastest {
-                (approach, speeds, fastest) = (start..<end, candidate, top)
+        let candidates = runs(in: samples, calibration: calibration)
+        guard let run = fastestRun(in: candidates) else {
+            let isTooFast = candidates.contains {
+                $0.topSpeed > maximumSpeed && distanceCovered($0.positions) >= minimumRunDistance
             }
-            start = end + 1
+            throw isTooFast ? ApproachError.implausibleSpeed : ApproachError.noRunUp
         }
 
-        let run = Array(samples[approach])
-        let times = run.map(\.time)
-        let positions = Array(allPositions[approach])
-        let crossedBoard = approach.upperBound < allPositions.count
-        let reachedBoard = crossedBoard || (positions.last.map { $0 <= 0.5 } ?? false)
-
-        guard let topSpeed = speeds.compactMap({ $0 }).max(),
-              topSpeed >= minimumRunSpeed else { throw ApproachError.noRunUp }
-        guard topSpeed <= maximumSpeed else { throw ApproachError.implausibleSpeed }
+        let times = run.samples.map(\.time)
+        let positions = run.positions
+        let reachedBoard = run.crossedBoard || (positions.last.map { $0 <= boardTolerance } ?? false)
 
         var boardSpeed: Double?
         if reachedBoard, let end = positions.indices.last {
-            let window = positions.indices.filter { times[end] - times[$0] <= 0.5 }
+            let window = positions.indices.filter { times[end] - times[$0] <= boardWindow }
             boardSpeed = speed(times: window.map { times[$0] }, positions: window.map { positions[$0] })
         }
 
-        let strides = strideLengths(run, bodySpeeds: speeds, calibration: calibration)
-        return ApproachResult(topSpeed: topSpeed,
+        let strides = strideLengths(run.samples, bodySpeeds: run.speeds, calibration: calibration)
+        return ApproachResult(topSpeed: run.topSpeed,
                               boardSpeed: boardSpeed,
                               strideLength: strides.isEmpty ? 0 : strides.reduce(0, +) / Double(strides.count),
                               strideVariation: strideVariation(Array(strides.suffix(8))))
     }
 
+    // MARK: - Runs
+
+    /// One continuous stretch of moving toward the board, before reaching it.
+    private struct Run {
+        let samples: [PoseSample]
+        let positions: [Double]     // meters from the board, smoothed
+        let speeds: [Double?]       // m/s toward the board; nil where unknown
+        let crossedBoard: Bool
+        let topSpeed: Double
+    }
+
+    /// Splits a track wherever the person is past the board or stops moving
+    /// toward it. Flight, landing, walking back and an aborted earlier run
+    /// therefore never mix with the run being measured.
+    private static func runs(in samples: [PoseSample], calibration: RunwayCalibration) -> [Run] {
+        let allPositions = medianFiltered(samples.map { calibration.metersFromBoard($0.hips) })
+        var result: [Run] = []
+        var start = 0
+        for end in 0...allPositions.count where end == allPositions.count || allPositions[end] <= 0 {
+            let stretch = Array(samples[start..<end])
+            let positions = Array(allPositions[start..<end])
+            let times = stretch.map(\.time)
+            let speeds = speedsTowardBoard(times: times, positions: positions)
+            for range in movingRanges(times: times, speeds: speeds) {
+                guard let top = speeds[range].compactMap({ $0 }).max() else { continue }
+                result.append(Run(samples: Array(stretch[range]),
+                                  positions: Array(positions[range]),
+                                  speeds: Array(speeds[range]),
+                                  crossedBoard: range.upperBound == stretch.count && end < allPositions.count,
+                                  topSpeed: top))
+            }
+            start = end + 1
+        }
+        return result
+    }
+
+    private static func fastestRun(in runs: [Run]) -> Run? {
+        runs.filter {
+            (minimumRunSpeed...maximumSpeed).contains($0.topSpeed)
+                && distanceCovered($0.positions) >= minimumRunDistance
+        }
+        .max { $0.topSpeed < $1.topSpeed }
+    }
+
+    /// Ranges between stops. Samples with unknown speed never cause a split, so
+    /// dropped frames don't cut a run in two.
+    private static func movingRanges(times: [Double], speeds: [Double?]) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var start = 0
+        var stoppedAt: Int?
+        for i in speeds.indices {
+            guard let speed = speeds[i], speed <= stoppedSpeed else {
+                stoppedAt = nil
+                continue
+            }
+            let stop = stoppedAt ?? i
+            stoppedAt = stop
+            if times[i] - times[stop] >= minimumStop {
+                if stop > start { ranges.append(start..<stop) }
+                start = i + 1
+            }
+        }
+        if start < speeds.count { ranges.append(start..<speeds.count) }
+        return ranges
+    }
+
+    private static func distanceCovered(_ positions: [Double]) -> Double {
+        (positions.max() ?? 0) - (positions.min() ?? 0)
+    }
+
     // MARK: - Helpers
 
-    /// Where a tracked person should be at `time` if they keep moving as they were.
+    /// Where a tracked person should be at `time` if they keep moving as they
+    /// were over the last 0.15 s (at most 10 samples).
     private static func predictedHips(of track: [PoseSample], at time: Double) -> CGPoint {
         let last = track[track.count - 1]
         guard let earlier = track.suffix(10).first(where: { last.time - $0.time <= 0.15 }),
@@ -165,11 +281,18 @@ nonisolated enum ApproachMetrics {
                        y: last.hips.y + (last.hips.y - earlier.hips.y) * scale)
     }
 
-    /// Speed toward the board around each sample.
+    /// Speed toward the board around each sample, or nil where it can't be known:
+    /// too little data, or a jump that looks like the track switching people.
     private static func speedsTowardBoard(times: [Double], positions: [Double]) -> [Double?] {
-        positions.indices.map { i in
-            let window = positions.indices.filter { abs(times[$0] - times[i]) <= 0.25 }
-            return speed(times: window.map { times[$0] }, positions: window.map { positions[$0] })
+        var lower = 0, upper = 0
+        return positions.indices.map { i in
+            while times[i] - times[lower] > speedHalfWindow { lower += 1 }
+            while upper < times.count, times[upper] - times[i] <= speedHalfWindow { upper += 1 }
+            let window = Array(positions[lower..<upper])
+            let largestMove = zip(window, window.dropFirst()).map { abs($0 - $1) }.max() ?? 0
+            let progress = abs((window.last ?? 0) - (window.first ?? 0))
+            if largestMove > suspiciousJump, largestMove > progress / 2 { return nil }
+            return speed(times: Array(times[lower..<upper]), positions: window)
         }
     }
 
@@ -197,7 +320,9 @@ nonisolated enum ApproachMetrics {
     }
 
     /// Distances between consecutive foot contacts, in running order. A planted
-    /// foot stays nearly still while the body moves past it.
+    /// foot stays nearly still while the body moves past it: under 35% of body
+    /// speed for at least 3 frames. Contacts within 0.6 m count as one, and only
+    /// steps of 0.5 to 3.5 m are kept.
     private static func strideLengths(_ samples: [PoseSample],
                                       bodySpeeds: [Double?],
                                       calibration: RunwayCalibration) -> [Double] {

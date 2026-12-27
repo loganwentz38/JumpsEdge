@@ -49,11 +49,29 @@ struct AthleteTests {
     @Test func averagesSkipUnmeasuredSpeeds() {
         let analyses = [
             JumpAnalysis(approachSpeed: 0.0, topSpeed: 9.0, strideLength: 2.0, videoURL: dummyURL),
-            JumpAnalysis(approachSpeed: 8.0, topSpeed: 0.0, strideLength: 2.0, videoURL: dummyURL)
+            JumpAnalysis(approachSpeed: 8.0, topSpeed: 9.0, strideLength: 2.0, videoURL: dummyURL)
         ]
         let athlete = Athlete(firstName: "A", lastName: "B", event: .both, height: 1.80, jumpAnalyses: analyses)
         #expect(athlete.averageApproachSpeed == 8.0)
         #expect(athlete.averageTopSpeed == 9.0)
+    }
+
+    /// Jumps from before top speed was measured have a speed from a faulty method.
+    @Test func boardSpeedIgnoresJumpsWithoutATopSpeed() {
+        let old = JumpAnalysis(approachSpeed: 4.0, topSpeed: 0.0, strideLength: 2.0, videoURL: dummyURL)
+        let new = JumpAnalysis(approachSpeed: 8.0, topSpeed: 9.0, strideLength: 2.0, videoURL: dummyURL)
+        #expect(old.boardSpeed == nil)
+        #expect(old.approachSpeed == 4.0)
+        let athlete = Athlete(firstName: "A", lastName: "B", event: .both, height: 1.80, jumpAnalyses: [old, new])
+        #expect(athlete.averageApproachSpeed == 8.0)
+    }
+
+    @Test func unanalyzedVideosLeaveOutAnalyzedAndRepeatedOnes() {
+        let kept = URL(fileURLWithPath: "/tmp/kept.mov")
+        let athlete = Athlete(firstName: "A", lastName: "B", event: .both, height: 1.80,
+                              jumpAnalyses: [JumpAnalysis(approachSpeed: 8, topSpeed: 9, strideLength: 2, videoURL: dummyURL)],
+                              videoURLs: [dummyURL, kept, kept])
+        #expect(athlete.unanalyzedVideoURLs == [kept])
     }
 
     @Test func averageStrideLengthExcludesZeros() {
