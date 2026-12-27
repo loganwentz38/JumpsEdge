@@ -6,11 +6,11 @@
 //
 
 import UIKit
-import AVKit
 
 class AthleteDetailViewController: UIViewController {
 
-    let athlete: Athlete
+    private var athlete: Athlete
+    private lazy var analysisFlow = AnalysisFlow(presenter: self)
 
     init(athlete: Athlete) {
         self.athlete = athlete
@@ -23,6 +23,8 @@ class AthleteDetailViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    /// Statistics, videos and history, rebuilt when the stored data changes.
+    private let dataStack = UIStackView()
 
     private let firstNameField = UITextField()
     private let lastNameField = UITextField()
@@ -39,6 +41,24 @@ class AthleteDetailViewController: UIViewController {
         setupScrollView()
         setupForm()
         populateFields()
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(reloadData),
+                                               name: AthleteStore.didChange,
+                                               object: nil)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reloadData()
+    }
+
+    /// Leaves the form alone, so unsaved typing isn't lost.
+    @objc private func reloadData() {
+        // Missing means it was just deleted, here or in another window. Keep what's
+        // shown; any further change reports that the athlete is gone.
+        guard let current = AthleteStore.shared.athletes.first(where: { $0.id == athlete.id }) else { return }
+        athlete = current
+        populateData()
     }
 
     // MARK: - Layout
@@ -57,7 +77,7 @@ class AthleteDetailViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
 
             contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 24),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 32),
@@ -94,13 +114,10 @@ class AthleteDetailViewController: UIViewController {
         heightField.keyboardType = .decimalPad
         contentStack.addArrangedSubview(heightField)
 
-        // Aggregate Stats Section
-        contentStack.addArrangedSubview(makeSectionHeader("Jump Statistics"))
-        contentStack.addArrangedSubview(makeStatsSection())
-
-        // Jump History Section
-        contentStack.addArrangedSubview(makeSectionHeader("Jump History"))
-        contentStack.addArrangedSubview(makeJumpHistorySection())
+        dataStack.axis = .vertical
+        dataStack.spacing = 20
+        contentStack.addArrangedSubview(dataStack)
+        populateData()
 
         // Spacer
         let spacer = UIView()
@@ -128,6 +145,22 @@ class AthleteDetailViewController: UIViewController {
         contentStack.addArrangedSubview(deleteButton)
     }
 
+    private func populateData() {
+        dataStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        dataStack.addArrangedSubview(makeSectionHeader("Jump Statistics"))
+        dataStack.addArrangedSubview(makeStatsSection())
+
+        let videos = athlete.unanalyzedVideoURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !videos.isEmpty {
+            dataStack.addArrangedSubview(makeSectionHeader("Videos Not Analyzed"))
+            dataStack.addArrangedSubview(makeVideosSection(videos))
+        }
+
+        dataStack.addArrangedSubview(makeSectionHeader("Jump History"))
+        dataStack.addArrangedSubview(makeJumpHistorySection())
+    }
+
     private func populateFields() {
         firstNameField.text = athlete.firstName
         lastNameField.text = athlete.lastName
@@ -148,10 +181,9 @@ class AthleteDetailViewController: UIViewController {
         stack.spacing = 8
 
         let stats: [(String, String)] = [
-            ("Avg Approach Speed", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
-            ("Avg Air Time", formatOptional(athlete.averageAirTime, format: "%.2f s")),
+            ("Avg Top Speed", formatOptional(athlete.averageTopSpeed, format: "%.1f m/s")),
+            ("Avg Speed Into Board", formatOptional(athlete.averageApproachSpeed, format: "%.1f m/s")),
             ("Avg Stride Length", formatOptional(athlete.averageStrideLength, format: "%.2f m")),
-            ("Consistency", formatOptional(athlete.consistencyScore.map { $0 * 10 }, format: "%.1f / 10")),
             ("Total Jumps", "\(athlete.jumpCount)"),
         ]
 
@@ -189,6 +221,42 @@ class AthleteDetailViewController: UIViewController {
         return stack
     }
 
+    // MARK: - Videos Not Analyzed
+
+    /// Newest first. Videos whose file is missing are left out by the caller.
+    private func makeVideosSection(_ videos: [URL]) -> UIView {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 12
+        for url in videos.reversed() {
+            stack.addArrangedSubview(makeVideoCard(url: url))
+        }
+        return stack
+    }
+
+    private func makeVideoCard(url: URL) -> UIView {
+        let (card, stack) = CardStyle.makeCard()
+        stack.addArrangedSubview(CardStyle.makeCardHeader(title: "Video", date: VideoStorage.recordingDate(of: url)))
+
+        let athleteID = athlete.id
+        let buttons = UIStackView(arrangedSubviews: [
+            CardStyle.makeCardButton("Play Video") { [weak self] in self?.playVideo(at: url) },
+            CardStyle.makeCardButton("Analyze") { [weak self] in
+                guard let self else { return }
+                self.analysisFlow.start(videoURL: url, athleteID: self.athlete.id, isNewRecording: false)
+            },
+            CardStyle.makeCardButton("Delete Video", color: AppColors.error) { [weak self] in
+                self?.confirmDelete(title: "Delete this video?",
+                                    message: "The video will be permanently removed. This action cannot be undone.") {
+                    try AthleteStore.shared.deleteVideo(url, fromAthleteID: athleteID)
+                }
+            },
+        ])
+        buttons.distribution = .fillEqually
+        stack.addArrangedSubview(buttons)
+        return card
+    }
+
     // MARK: - Jump History
 
     private func makeJumpHistorySection() -> UIView {
@@ -206,59 +274,22 @@ class AthleteDetailViewController: UIViewController {
             return stack
         }
 
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateStyle = .medium
-        dateFormatter.timeStyle = .short
-
         for (index, analysis) in athlete.jumpAnalyses.reversed().enumerated() {
-            let card = makeJumpCard(analysis: analysis, number: athlete.jumpAnalyses.count - index, dateFormatter: dateFormatter)
+            let card = makeJumpCard(analysis: analysis, number: athlete.jumpAnalyses.count - index)
             stack.addArrangedSubview(card)
         }
 
         return stack
     }
 
-    private func makeJumpCard(analysis: JumpAnalysis, number: Int, dateFormatter: DateFormatter) -> UIView {
-        let card = UIView()
-        card.backgroundColor = AppColors.surfaceContainerHigh
-        card.layer.cornerRadius = 10
-
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-        ])
-
-        // Header: Jump # and date
-        let headerRow = UIStackView()
-        headerRow.axis = .horizontal
-        headerRow.distribution = .equalSpacing
-
-        let titleLabel = UILabel()
-        titleLabel.text = "Jump #\(number)"
-        titleLabel.font = .systemFont(ofSize: 14, weight: .bold)
-        titleLabel.textColor = AppColors.onSurface
-
-        let dateLabel = UILabel()
-        dateLabel.text = dateFormatter.string(from: analysis.date)
-        dateLabel.font = .systemFont(ofSize: 12)
-        dateLabel.textColor = AppColors.onSurfaceVariant
-
-        headerRow.addArrangedSubview(titleLabel)
-        headerRow.addArrangedSubview(dateLabel)
-        stack.addArrangedSubview(headerRow)
+    private func makeJumpCard(analysis: JumpAnalysis, number: Int) -> UIView {
+        let (card, stack) = CardStyle.makeCard()
+        stack.addArrangedSubview(CardStyle.makeCardHeader(title: "Jump #\(number)", date: analysis.date))
 
         // Stat rows
         let metrics: [(String, String)] = [
-            ("Approach Speed", String(format: "%.1f m/s", analysis.approachSpeed)),
-            ("Air Time", String(format: "%.2f s", analysis.airTime)),
+            ("Top Speed", analysis.topSpeed > 0 ? String(format: "%.1f m/s", analysis.topSpeed) : "—"),
+            ("Speed Into Board", formatOptional(analysis.boardSpeed, format: "%.1f m/s")),
             ("Stride Length", analysis.strideLength > 0 ? String(format: "%.2f m", analysis.strideLength) : "—"),
         ]
 
@@ -282,26 +313,22 @@ class AthleteDetailViewController: UIViewController {
             stack.addArrangedSubview(row)
         }
 
-        // Play Video button
+        let buttons = UIStackView()
+        buttons.distribution = .fillEqually
         if FileManager.default.fileExists(atPath: analysis.videoURL.path) {
-            let playButton = VideoPlayButton(videoURL: analysis.videoURL)
-            playButton.setTitle("Play Video", for: .normal)
-            playButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
-            playButton.addTarget(self, action: #selector(playVideoTapped(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(playButton)
+            buttons.addArrangedSubview(CardStyle.makeCardButton("Play Video") { [weak self] in
+                self?.playVideo(at: analysis.videoURL)
+            })
         }
+        buttons.addArrangedSubview(CardStyle.makeCardButton("Delete Jump", color: AppColors.error) { [weak self] in
+            self?.confirmDelete(title: "Delete Jump #\(number)?",
+                                message: "This jump's measurements and video will be permanently removed. This action cannot be undone.") {
+                try AthleteStore.shared.deleteJumpAnalysis(id: analysis.id)
+            }
+        })
+        stack.addArrangedSubview(buttons)
 
         return card
-    }
-
-    @objc private func playVideoTapped(_ sender: UIButton) {
-        guard let button = sender as? VideoPlayButton else { return }
-        let player = AVPlayer(url: button.videoURL)
-        let playerVC = AVPlayerViewController()
-        playerVC.player = player
-        present(playerVC, animated: true) {
-            player.play()
-        }
     }
 
     // MARK: - Helpers
@@ -323,7 +350,7 @@ class AthleteDetailViewController: UIViewController {
 
     @objc private func saveTapped() {
         guard let firstName = firstNameField.text, !firstName.trimmingCharacters(in: .whitespaces).isEmpty else {
-            showAlert("Please enter a first name.")
+            showMessage("Please enter a first name.")
             return
         }
 
@@ -331,20 +358,20 @@ class AthleteDetailViewController: UIViewController {
         let events: [JumpEvent] = [.longJump, .tripleJump, .both]
         let selectedEvent = events[eventSegment.selectedSegmentIndex]
 
-        let heightText = heightField.text ?? "0"
-        let height = Double(heightText) ?? 0
+        guard let height = HeightInput.parse(heightField.text) else {
+            showMessage(HeightInput.errorMessage)
+            return
+        }
 
         let updated = Athlete(
             id: athlete.id,
             firstName: firstName.trimmingCharacters(in: .whitespaces),
             lastName: lastName,
             event: selectedEvent,
-            height: height,
-            jumpAnalyses: athlete.jumpAnalyses,
-            videoURLs: athlete.videoURLs
+            height: height
         )
 
-        AthleteStore.shared.update(updated)
+        guard reportingErrors({ try AthleteStore.shared.update(updated) }) else { return }
         navigationController?.popViewController(animated: true)
     }
 
@@ -360,35 +387,17 @@ class AthleteDetailViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
             guard let self = self else { return }
-            AthleteStore.shared.delete(id: self.athlete.id)
-            self.navigationController?.popViewController(animated: true)
+            var filesLeft = 0
+            guard self.reportingErrors({ filesLeft = try AthleteStore.shared.delete(id: self.athlete.id) }) else { return }
+            if filesLeft > 0 {
+                self.showMessage("\(self.athlete.name) was deleted, but \(filesLeft == 1 ? "1 video" : "\(filesLeft) videos") couldn't be removed. To try again, open Unlinked Videos on the Athletes page.") {
+                    self.navigationController?.popViewController(animated: true)
+                }
+            } else {
+                self.navigationController?.popViewController(animated: true)
+            }
         })
 
         present(alert, animated: true)
-    }
-
-    // MARK: - Alert
-
-    private func showAlert(_ message: String) {
-        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
-    }
-}
-
-// MARK: - VideoPlayButton
-
-/// A button that carries the video URL it should play, avoiding the need
-/// for associated objects or UIButton.tag lookups.
-private final class VideoPlayButton: UIButton {
-    let videoURL: URL
-
-    init(videoURL: URL) {
-        self.videoURL = videoURL
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("VideoPlayButton must be created with init(videoURL:)")
     }
 }

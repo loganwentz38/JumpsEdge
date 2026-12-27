@@ -14,15 +14,21 @@ struct VideoAnalyzerTests {
     /// main thread. The app target defaults types to @MainActor, so dropping
     /// `nonisolated` from VideoAnalyzer silently moved the loop onto the main
     /// thread and froze the UI for the whole analysis.
+    ///
+    /// The video is blank, so this doesn't check that people are detected or that
+    /// measurements are right.
     @Test @MainActor func analysisKeepsMainThreadResponsive() async throws {
         let videoURL = try await makeBlankVideo(frameCount: 240, fps: 60)
         defer { try? FileManager.default.removeItem(at: videoURL) }
 
         let analyzer = VideoAnalyzer()
+        let calibration = try #require(RunwayCalibration(board: CGPoint(x: 600, y: 300),
+                                                         mark: CGPoint(x: 40, y: 300),
+                                                         meters: 10))
         let monitor = MainThreadStallMonitor()
         monitor.start()
         let result: Result<JumpAnalysis, Error> = await withCheckedContinuation { continuation in
-            analyzer.analyze(videoURL: videoURL, athleteHeight: 1.8, progress: { _ in }) { result in
+            analyzer.analyze(videoURL: videoURL, calibration: calibration, progress: { _ in }) { result in
                 continuation.resume(returning: result)
             }
         }

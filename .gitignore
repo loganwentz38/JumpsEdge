@@ -1,3 +1,13 @@
 # Local planning docs
 plan.md
 camera.md
+
+# Xcode and macOS
+xcuserdata/
+.DS_Store
+*.xcresult
+
+# Secrets and signing files
+.env*
+*.p12
+*.mobileprovision

@@ -9,13 +9,22 @@ import os
 
 class CameraViewController: UIViewController {
 
+    /// Called as soon as a recording is complete, while the camera is still showing.
+    var onFileReady: ((URL) -> Void)?
+    /// Called for the same recording once the camera has closed.
     var onVideoRecorded: ((URL) -> Void)?
 
     private let session = AVCaptureSession()
+    /// Starting and stopping block, so they run here, in order, off the main thread.
+    private let sessionQueue = DispatchQueue(label: "JumpersEdge.camera.session")
     private var movieOutput = AVCaptureMovieFileOutput()
     private var previewLayer: AVCaptureVideoPreviewLayer!
     private var selectedFrameRate: Int = 60
+    private var recordingState = RecordingState()
+    private var cameraFailed = false        // setup failed, so waiting won't help
     private var isCancelling = false
+    private var isOnScreen = false
+    private var awakeToken: ScreenAwake.Token?
     private var supports120fps = false
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previewRotationObservation: NSKeyValueObservation?
@@ -44,16 +53,28 @@ class CameraViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.startRunning()
-        }
+        isOnScreen = true
+        awakeToken = ScreenAwake.shared.keepAwake()
+        // On first appearance the session isn't configured yet; it starts
+        // once setup finishes.
+        if !session.inputs.isEmpty { startSession() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.stopRunning()
-        }
+        isOnScreen = false
+        awakeToken = nil
+        stopSession()
+    }
+
+    private func startSession() {
+        let session = session
+        sessionQueue.async { session.startRunning() }
+    }
+
+    private func stopSession() {
+        let session = session
+        sessionQueue.async { session.stopRunning() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -69,12 +90,12 @@ class CameraViewController: UIViewController {
                 DispatchQueue.main.async { self?.showPermissionDeniedAlert() }
                 return
             }
-            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
-                // Audio is best-effort; proceed regardless
-                DispatchQueue.main.async {
-                    self?.setupSession()
-                    self?.setupPreview()
-                }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.setupSession()
+                self.setupPreview()
+                // Skip if the coach already left the screen.
+                if self.isOnScreen { self.startSession() }
             }
         }
     }
@@ -108,6 +129,7 @@ class CameraViewController: UIViewController {
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             session.commitConfiguration()
+            cameraFailed = true
             return
         }
 
@@ -115,31 +137,40 @@ class CameraViewController: UIViewController {
 
         if session.canAddOutput(movieOutput) {
             session.addOutput(movieOutput)
+        } else {
+            cameraFailed = true
         }
 
-        // Check 120fps availability for UI state
-        supports120fps = device.formats.contains { format in
-            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let supportsFPS = format.videoSupportedFrameRateRanges.contains {
-                $0.maxFrameRate >= 120
-            }
-            return dims.width >= 1920 && supportsFPS
-        }
+        supports120fps = bestFormat(for: device, fps: 120) != nil
+        updateFrameRateAvailability()
 
         configureFrameRate(device: device, fps: 60)
         session.commitConfiguration()
     }
 
-    private func configureFrameRate(device: AVCaptureDevice, fps: Int) {
-        let formats = device.formats.filter { format in
-            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let supportsFPS = format.videoSupportedFrameRateRanges.contains {
-                $0.maxFrameRate >= Double(fps)
-            }
-            return dims.width >= 1920 && supportsFPS
+    /// The 1080p format that reaches `fps` with the least headroom. Formats built
+    /// for higher rates trade away image quality, and larger ones slow analysis.
+    private func bestFormat(for device: AVCaptureDevice, fps: Int) -> AVCaptureDevice.Format? {
+        func maxRate(_ format: AVCaptureDevice.Format) -> Double {
+            format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
         }
+        return device.formats
+            .filter {
+                let dims = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+                return dims.width == 1920 && dims.height == 1080 && maxRate($0) >= Double(fps)
+            }
+            .min { maxRate($0) < maxRate($1) }
+    }
 
-        guard let best = formats.last else { return }
+    /// The camera is set up after the controls, so this runs again once its
+    /// capabilities are known.
+    private func updateFrameRateAvailability() {
+        fpsToggle.setEnabled(supports120fps, forSegmentAt: 1)
+        fpsUnavailableLabel.isHidden = supports120fps
+    }
+
+    private func configureFrameRate(device: AVCaptureDevice, fps: Int) {
+        guard let best = bestFormat(for: device, fps: fps) else { return }
 
         do {
             try device.lockForConfiguration()
@@ -158,7 +189,8 @@ class CameraViewController: UIViewController {
     /// set, because changing the format resets the cap.
     private func limitExposureDuration(device: AVCaptureDevice) {
         let format = device.activeFormat
-        // Setting a value outside the format's supported range throws, so clamp.
+        // Setting a value outside the format's supported range raises an
+        // Objective-C exception, which Swift can't catch, so clamp.
         device.activeMaxExposureDuration = CMTimeMaximum(
             format.minExposureDuration,
             CMTimeMinimum(Self.maxExposureDuration, format.maxExposureDuration)
@@ -178,7 +210,7 @@ class CameraViewController: UIViewController {
     // MARK: - Rotation
 
     /// Uses RotationCoordinator (gravity-based) instead of UIDevice orientation,
-    /// which reports faceUp/faceDown/unknown when the phone is flat or tilted
+    /// which reports faceUp/faceDown/unknown when the iPad is flat or tilted
     /// down — common when filming a runway from stands — leaving the recorded
     /// file's rotation metadata wrong and breaking body-pose detection.
     private func setupRotationCoordinator() {
@@ -222,7 +254,6 @@ class CameraViewController: UIViewController {
         fpsToggle.setTitleTextAttributes(normalAttr, for: .normal)
         fpsToggle.setTitleTextAttributes(selectedAttr, for: .selected)
         fpsToggle.addTarget(self, action: #selector(switchFrameRate(_:)), for: .valueChanged)
-        fpsToggle.setEnabled(supports120fps, forSegmentAt: 1)
         view.addSubview(fpsToggle)
 
         // 120fps unavailable label
@@ -230,8 +261,8 @@ class CameraViewController: UIViewController {
         fpsUnavailableLabel.text = "120fps not available on this device"
         fpsUnavailableLabel.font = .systemFont(ofSize: 12)
         fpsUnavailableLabel.textColor = UIColor.white.withAlphaComponent(0.7)
-        fpsUnavailableLabel.isHidden = supports120fps
         view.addSubview(fpsUnavailableLabel)
+        updateFrameRateAvailability()
 
         // Cancel button
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
@@ -286,27 +317,27 @@ class CameraViewController: UIViewController {
     @objc private func toggleRecording() {
         if movieOutput.isRecording {
             movieOutput.stopRecording()
+            recordingState.stop()
             updateRecordingUI(isRecording: false)
         } else {
-            // startRecording raises an exception (crashing the app) when the video
+            guard recordingState.canStart else { return }
+
+            // startRecording raises an Objective-C exception, which Swift can't
+            // catch, so the app would crash, when the video
             // connection isn't live — before setup finishes or while interrupted.
             guard let movieConnection = movieOutput.connection(with: .video),
                   movieConnection.isActive,
                   movieConnection.isEnabled else {
-                showAlert(title: "Camera Not Ready",
-                          message: "The camera isn't ready to record yet. Try again in a moment.")
+                showNotReadyAlert()
                 return
             }
 
-            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("JumpVideos", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-            let url = dir.appendingPathComponent("jump_\(UUID().uuidString).mov")
+            VideoStorage.prepareDirectory()
+            let url = VideoStorage.directory.appendingPathComponent("jump_\(UUID().uuidString).mov")
 
             // Ensure the recorded video has the correct orientation before starting.
             // The angle is fixed for the duration of the recording so the file's
-            // rotation metadata stays consistent even if the phone rotates mid-jump.
+            // rotation metadata stays consistent even if the iPad rotates mid-jump.
             if let coordinator = rotationCoordinator {
                 let angle = coordinator.videoRotationAngleForHorizonLevelCapture
                 if movieConnection.isVideoRotationAngleSupported(angle) {
@@ -314,6 +345,8 @@ class CameraViewController: UIViewController {
                 }
             }
 
+            recordingState.start()
+            AthleteStore.shared.recordingWillStart(at: url)
             movieOutput.startRecording(to: url, recordingDelegate: self)
             updateRecordingUI(isRecording: true)
         }
@@ -331,22 +364,39 @@ class CameraViewController: UIViewController {
             fpsToggle.isUserInteractionEnabled = true
             fpsUnavailableLabel.isHidden = supports120fps
         }
+        updateRecordButtonAvailability()
     }
 
-    private func showAlert(title: String, message: String) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+    private func updateRecordButtonAvailability() {
+        recordButton.isEnabled = recordingState.canTapRecord
+        recordButton.alpha = recordingState.canTapRecord ? 1.0 : 0.4
+    }
+
+    private func showNotReadyAlert() {
+        let authorization = AVCaptureDevice.authorizationStatus(for: .video)
+        if authorization == .denied || authorization == .restricted {
+            showMessage("Jumpers Edge isn't allowed to use the camera. Turn on camera access for it in the Settings app.",
+                        title: "Camera Access Is Off")
+        } else if cameraFailed {
+            showMessage("This iPad's camera couldn't be started, so recording isn't possible. Tap Cancel and open this screen again. If that doesn't help, restart the iPad.",
+                        title: "Camera Unavailable")
+        } else {
+            showMessage("The camera isn't ready to record yet. Try again in a moment.",
+                        title: "Camera Not Ready")
+        }
     }
 
     @objc private func cancelTapped() {
-        if movieOutput.isRecording {
-            isCancelling = true
-            movieOutput.stopRecording()
+        if recordingState.isFileOpen {
             // Teardown happens in fileOutput(_:didFinishRecordingTo:)
+            isCancelling = true
+            if !recordingState.isFinalizing {
+                movieOutput.stopRecording()
+                recordingState.stop()
+                updateRecordingUI(isRecording: false)
+            }
         } else {
-            session.stopRunning()
-            dismiss(animated: true)
+            dismiss(animated: true)     // viewWillDisappear stops the session
         }
     }
 
@@ -364,6 +414,26 @@ class CameraViewController: UIViewController {
                                                selector: #selector(sessionInterruptionEnded(_:)),
                                                name: AVCaptureSession.interruptionEndedNotification,
                                                object: session)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(sessionRuntimeError(_:)),
+                                               name: AVCaptureSession.runtimeErrorNotification,
+                                               object: session)
+    }
+
+    /// The session has stopped by itself. A media-services reset is recoverable by
+    /// starting it again; for anything else, explain why the preview froze.
+    @objc private nonisolated func sessionRuntimeError(_ notification: Notification) {
+        let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+        let wasReset = error?.domain == AVFoundationErrorDomain
+            && error?.code == AVError.Code.mediaServicesWereReset.rawValue
+        Logger.camera.error("Camera session error: \(error?.localizedDescription ?? "unknown")")
+        DispatchQueue.main.async {
+            if wasReset {
+                if self.isOnScreen { self.startSession() }
+            } else {
+                self.setCameraUnavailableMessage("The camera stopped working. Tap Cancel and open this screen again. If that doesn't help, restart the iPad.")
+            }
+        }
     }
 
     // AVFoundation doesn't promise these arrive on the main thread.
@@ -399,10 +469,31 @@ class CameraViewController: UIViewController {
     private func setCameraUnavailableMessage(_ message: String?) {
         cameraUnavailableLabel.text = message
         cameraUnavailableLabel.isHidden = message == nil
-        recordButton.isEnabled = message == nil
-        recordButton.alpha = message == nil ? 1.0 : 0.4
+        recordingState.isCameraAvailable = message == nil
+        updateRecordButtonAvailability()
     }
+}
 
+// MARK: - RecordingState
+
+/// Decides when Record can be tapped. After Stop, the file takes a moment to
+/// finish, and a recording started meanwhile would be lost. AVFoundation always
+/// reports the end of every recording it starts, which calls `finish`.
+nonisolated struct RecordingState {
+    var isCameraAvailable = true
+    private(set) var isFileOpen = false
+    private(set) var isFinalizing = false
+
+    var canStart: Bool { isCameraAvailable && !isFileOpen }
+    /// Stays true while recording, because the same button stops it.
+    var canTapRecord: Bool { isCameraAvailable && !isFinalizing }
+
+    mutating func start() { isFileOpen = true }
+    mutating func stop() { isFinalizing = true }
+    mutating func finish() {
+        isFileOpen = false
+        isFinalizing = false
+    }
 }
 
 // MARK: - AVCaptureFileOutputRecordingDelegate
@@ -424,20 +515,24 @@ extension CameraViewController: AVCaptureFileOutputRecordingDelegate {
             session.stopRunning()
         }
         DispatchQueue.main.async {
+            self.recordingState.finish()
+            self.updateRecordingUI(isRecording: false)
             if !recordingIsUsable && !self.isCancelling {
                 // Stay on the camera so the coach can record again right away.
                 try? FileManager.default.removeItem(at: url)
-                self.updateRecordingUI(isRecording: false)
-                self.showAlert(title: "Recording Failed",
-                               message: "\(error?.localizedDescription ?? "The video couldn't be saved.")\n\nPlease try again.")
+                AthleteStore.shared.recordingDidEnd(at: url)
+                self.showMessage("\(error?.localizedDescription ?? "The video couldn't be saved.")\n\nPlease try again.",
+                                 title: "Recording Failed")
                 return
             }
+            if self.isCancelling {
+                try? FileManager.default.removeItem(at: url)
+            } else {
+                self.onFileReady?(url)
+            }
+            AthleteStore.shared.recordingDidEnd(at: url)
             self.dismiss(animated: true) {
-                if self.isCancelling {
-                    try? FileManager.default.removeItem(at: url)
-                } else {
-                    self.onVideoRecorded?(url)
-                }
+                if !self.isCancelling { self.onVideoRecorded?(url) }
             }
         }
     }

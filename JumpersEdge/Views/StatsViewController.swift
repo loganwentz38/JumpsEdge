@@ -14,10 +14,9 @@ class StatsViewController: UIViewController,
 
     @IBOutlet weak var collectionView: UICollectionView!
 
-    // MARK: - Athlete Data
-    var athletes: [Athlete] {
-        return AthleteStore.shared.athletes
-    }
+    /// A copy taken when the grid reloads. Reading the store for each cell could
+    /// disagree with the cell count if another window changed it in between.
+    private var athletes: [Athlete] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -32,11 +31,43 @@ class StatsViewController: UIViewController,
         if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
             layout.estimatedItemSize = .zero
         }
+
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(reloadAthletes),
+                                               name: AthleteStore.didChange,
+                                               object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        reloadAthletes()
+    }
+
+    @objc private func reloadAthletes() {
+        athletes = AthleteStore.shared.athletes
         collectionView.reloadData()
+        updateUnlinkedVideosButton()
+    }
+
+    // MARK: - Unlinked Videos
+
+    /// Shown when there are some, and also when the check failed, so a problem
+    /// isn't mistaken for having none.
+    private func updateUnlinkedVideosButton() {
+        let unlinked = try? AthleteStore.shared.unlinkedVideoURLs()
+        guard unlinked?.isEmpty != true else {
+            navigationItem.rightBarButtonItem = nil
+            return
+        }
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Unlinked Videos",
+                                                            style: .plain,
+                                                            target: self,
+                                                            action: #selector(unlinkedVideosTapped))
+    }
+
+    @objc private func unlinkedVideosTapped() {
+        guard reportingErrors({ _ = try AthleteStore.shared.unlinkedVideoURLs() }) else { return }
+        navigationController?.pushViewController(UnlinkedVideosViewController(), animated: true)
     }
 
     // MARK: - Collection View Data

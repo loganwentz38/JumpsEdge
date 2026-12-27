@@ -45,38 +45,35 @@ struct Athlete {
         return firstName + " " + lastName
     }
 
+    /// Recordings that haven't been analyzed, oldest first, without repeats.
+    var unanalyzedVideoURLs: [URL] {
+        var seen = Set(jumpAnalyses.map { VideoStorage.storedName(for: $0.videoURL) })
+        return videoURLs.filter { seen.insert(VideoStorage.storedName(for: $0)).inserted }
+    }
+
     // MARK: - Computed Aggregate Stats
 
     var jumpCount: Int {
         jumpAnalyses.count
     }
 
+    /// Speed into the board, leaving out jumps where it isn't known.
     var averageApproachSpeed: Double? {
-        guard !jumpAnalyses.isEmpty else { return nil }
-        return jumpAnalyses.map(\.approachSpeed).reduce(0, +) / Double(jumpAnalyses.count)
+        average(of: { $0.boardSpeed ?? 0 })
     }
 
-    var averageAirTime: Double? {
-        guard !jumpAnalyses.isEmpty else { return nil }
-        return jumpAnalyses.map(\.airTime).reduce(0, +) / Double(jumpAnalyses.count)
+    var averageTopSpeed: Double? {
+        average(of: { $0.topSpeed })
     }
 
     var averageStrideLength: Double? {
         // Exclude 0.0 values — they represent undetectable strides, not actual zero-length strides
-        let valid = jumpAnalyses.filter { $0.strideLength > 0 }
-        guard !valid.isEmpty else { return nil }
-        return valid.map(\.strideLength).reduce(0, +) / Double(valid.count)
+        average(of: { $0.strideLength })
     }
 
-    /// Consistency score: 0.0 to 1.0.
-    /// Computed as 1 - normalized standard deviation of air times.
-    /// Returns nil if fewer than 2 jumps.
-    var consistencyScore: Double? {
-        guard jumpAnalyses.count >= 2,
-              let avg = averageAirTime, avg > 0 else { return nil }
-        let variance = jumpAnalyses.map { pow($0.airTime - avg, 2) }.reduce(0, +) / Double(jumpAnalyses.count)
-        let stdDev = sqrt(variance)
-        let coefficientOfVariation = stdDev / avg
-        return max(0, min(1, 1.0 - coefficientOfVariation))
+    private func average(of value: (JumpAnalysis) -> Double) -> Double? {
+        let valid = jumpAnalyses.map(value).filter { $0 > 0 }
+        guard !valid.isEmpty else { return nil }
+        return valid.reduce(0, +) / Double(valid.count)
     }
 }
